@@ -1,4 +1,4 @@
-const CACHE_NAME = 'onthego-shell-v1';
+const CACHE_NAME = 'onthegoo-shell-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

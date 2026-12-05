@@ -66,6 +66,8 @@ export default function App() {
   const [distanceKm, setDistanceKm] = useState(0);
 
   const [currentUser, setCurrentUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [guestBrowse, setGuestBrowse] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
 
   const [myTrips, setMyTrips] = useState({ joined: [], hosted: [] });
@@ -120,12 +122,10 @@ export default function App() {
     if (token) {
       apiRequest('/api/auth/me')
         .then((res) => setCurrentUser(res.user))
-        .catch(() => {
-          setToken(null);
-          setAuthOpen(true);
-        });
+        .catch(() => setToken(null))
+        .finally(() => setAuthChecked(true));
     } else {
-      setAuthOpen(true);
+      setAuthChecked(true);
     }
   }, []);
 
@@ -381,6 +381,30 @@ export default function App() {
     }
     return estimates.find((e) => e.vehicleType === 'car') || estimates[0];
   }, [estimates, vehicleFilter]);
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-dvh w-full flex-col items-center justify-center bg-[#F4F7FB] text-[#0F295C]">
+        <img src="/icon.svg" alt="On the Goo" className="h-14 w-14 rounded-2xl shadow-md mb-3" />
+        <p className="text-sm font-bold">Loading On the Goo...</p>
+      </div>
+    );
+  }
+
+  if (!currentUser && !guestBrowse) {
+    return (
+      <AuthModal
+        fullScreen
+        open
+        onClose={() => setGuestBrowse(true)}
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setGuestBrowse(false);
+          fetchMyTrips();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex h-dvh w-full flex-col bg-[#F4F7FB] text-slate-900 overflow-hidden">
@@ -1013,7 +1037,7 @@ export default function App() {
                           setCurrentUser(null);
                           setActiveBooking(null);
                           setMyTrips({ joined: [], hosted: [] });
-                          setAuthOpen(true);
+                          setGuestBrowse(false);
                         }}
                         className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:text-rose-600"
                         title="Sign out"

@@ -1,4 +1,10 @@
-const TOKEN_KEY = 'onthego_token';
+const TOKEN_KEY = 'onthegoo_auth_token';
+const LEGACY_TOKEN_KEY = 'onthego_token';
+
+// Clear any old demo-era token so real Sign In / Create Account is shown
+if (typeof window !== 'undefined' && localStorage.getItem(LEGACY_TOKEN_KEY)) {
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
+}
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
