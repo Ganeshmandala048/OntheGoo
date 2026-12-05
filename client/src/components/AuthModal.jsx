@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ShieldCheck, UserPlus, LogIn, X, Sparkles } from 'lucide-react';
+import { ShieldCheck, UserPlus, LogIn, X, Lock } from 'lucide-react';
 import { apiRequest, setToken } from '../api';
 
 export default function AuthModal({
@@ -11,6 +11,7 @@ export default function AuthModal({
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [gender, setGender] = useState('prefer_not_to_say');
   const [sosContact, setSosContact] = useState('');
@@ -21,14 +22,43 @@ export default function AuthModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
+
+    const digits = phone.replace(/\D/g, '');
+    const tenDigits =
+      digits.length === 12 && digits.startsWith('91')
+        ? digits.slice(2)
+        : digits.length === 11 && digits.startsWith('0')
+        ? digits.slice(1)
+        : digits;
+
+    if (!/^[6-9]\d{9}$/.test(tenDigits)) {
+      setError('Enter a valid 10-digit Indian mobile number (starting with 6–9).');
+      return;
+    }
+
+    if (mode === 'register') {
+      if (name.trim().length < 2) {
+        setError('Please enter your full name (at least 2 characters).');
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        setError('Please enter a valid email address.');
+        return;
+      }
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        setError('Password must be at least 8 characters and include both letters and numbers.');
+        return;
+      }
+    }
+
+    setLoading(true);
     try {
       const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
       const body =
         mode === 'login'
           ? { phone, password }
-          : { name, phone, password, gender, sosContact };
+          : { name, phone, email, password, gender, sosContact };
       const res = await apiRequest(endpoint, {
         method: 'POST',
         body: JSON.stringify(body),
@@ -69,8 +99,8 @@ export default function AuthModal({
       </div>
 
       <div className="mt-3 flex items-center gap-1.5 rounded-xl bg-blue-50 px-3 py-2 text-[11px] font-bold text-[#0F295C] border border-blue-100">
-        <Sparkles className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-        <span>Sign in or create an account to book, offer rides & pay via UPI</span>
+        <Lock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+        <span>Verified real account required · Protected with encrypted session</span>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-100 p-1">
@@ -104,40 +134,55 @@ export default function AuthModal({
 
       <form onSubmit={handleSubmit} className="mt-4 space-y-3">
         {mode === 'register' && (
-          <div>
-            <label className="text-xs font-semibold text-slate-700">Full Name</label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Ganesh Kumar"
-              className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white"
-            />
-          </div>
+          <>
+            <div>
+              <label className="text-xs font-semibold text-slate-700">Full Name *</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Enter your legal full name"
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-semibold text-slate-700">Email Address *</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white"
+              />
+            </div>
+          </>
         )}
 
         <div>
-          <label className="text-xs font-semibold text-slate-700">Phone Number</label>
+          <label className="text-xs font-semibold text-slate-700">10-Digit Mobile Number *</label>
           <input
             type="tel"
             required
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="+91 98450 11223"
+            placeholder="98450 11223"
             className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white"
           />
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-700">Password</label>
+          <label className="text-xs font-semibold text-slate-700">
+            Password * {mode === 'register' && <span className="font-normal text-slate-400">(8+ chars, letters & numbers)</span>}
+          </label>
           <input
             type="password"
             required
-            minLength={4}
+            minLength={mode === 'register' ? 8 : 4}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Minimum 4 characters"
+            placeholder={mode === 'register' ? 'Create a strong password' : 'Enter your password'}
             className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white"
           />
         </div>
@@ -157,12 +202,13 @@ export default function AuthModal({
               </select>
             </div>
             <div>
-              <label className="text-xs font-semibold text-slate-700">Emergency SOS</label>
+              <label className="text-xs font-semibold text-slate-700">Emergency SOS *</label>
               <input
                 type="tel"
+                required
                 value={sosContact}
                 onChange={(e) => setSosContact(e.target.value)}
-                placeholder="+91 112"
+                placeholder="Family mobile no."
                 className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white"
               />
             </div>
@@ -182,7 +228,7 @@ export default function AuthModal({
           ) : (
             <>
               <UserPlus className="w-4 h-4" />
-              <span>{loading ? 'Creating Account...' : 'Create Account'}</span>
+              <span>{loading ? 'Creating Verified Account...' : 'Create Verified Account'}</span>
             </>
           )}
         </button>
@@ -195,7 +241,7 @@ export default function AuthModal({
           className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-slate-500 hover:text-[#0F295C] transition"
         >
           <ShieldCheck className="w-3.5 h-3.5" />
-          Browse available Telangana rides first
+          Browse Telangana rides first
         </button>
       )}
     </div>

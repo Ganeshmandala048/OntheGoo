@@ -31,6 +31,7 @@ import OfferRideForm from './components/OfferRideForm';
 import LocationSelect from './components/LocationSelect';
 import UpiPaymentModal from './components/UpiPaymentModal';
 import SupportChatPanel from './components/SupportChatPanel';
+import WalletPanel from './components/WalletPanel';
 
 function formatEta(minutes) {
   if (!minutes || minutes < 60) return `${minutes || 0} min`;
@@ -110,11 +111,6 @@ export default function App() {
         const cityMap = res.cities || {};
         setCities(cityMap);
         setIntercityLocations(res.intercityLocations || []);
-        const defaultHubs = cityMap.Hyderabad?.hubs || [];
-        if (defaultHubs.length >= 2) {
-          setPickup(defaultHubs[8] || defaultHubs[0]); // Secunderabad Junction
-          setDrop(defaultHubs[0]); // Hitech City (Cyber Towers)
-        }
       })
       .catch(() => {});
 
@@ -176,7 +172,11 @@ export default function App() {
   }, [fetchRides, realtimeTick]);
 
   useEffect(() => {
-    if (!pickup?.lat || !drop?.lat) return;
+    if (!pickup?.lat || !drop?.lat) {
+      setEstimates([]);
+      setDistanceKm(0);
+      return;
+    }
     apiRequest(
       `/api/estimate?pickupLat=${pickup.lat}&pickupLng=${pickup.lng}&dropLat=${drop.lat}&dropLng=${drop.lng}`
     )
@@ -214,30 +214,15 @@ export default function App() {
     setCity(newCity);
     setTripScope('local');
     setSelectedRide(null);
-    const newHubs = cities[newCity]?.hubs || [];
-    if (newHubs.length >= 2) {
-      setPickup(newHubs[0]);
-      setDrop(newHubs[1]);
-    }
+    setPickup(null);
+    setDrop(null);
   };
 
   const handleScopeChange = (newScope) => {
     setTripScope(newScope);
     setSelectedRide(null);
-    if (newScope === 'intercity') {
-      const hyd = intercityLocations.find((l) => l.name === 'Hyderabad');
-      const wgl = intercityLocations.find((l) => l.name === 'Warangal District');
-      if (hyd && wgl) {
-        setPickup(hyd);
-        setDrop(wgl);
-      } else if (intercityLocations.length >= 2) {
-        setPickup(intercityLocations[0]);
-        setDrop(intercityLocations[1]);
-      }
-    } else if (hubs.length >= 2) {
-      setPickup(hubs[0]);
-      setDrop(hubs[1]);
-    }
+    setPickup(null);
+    setDrop(null);
   };
 
   const handleSwapRoute = () => {
@@ -318,6 +303,7 @@ export default function App() {
         vehicleType: ride.vehicleType,
         host: ride.host,
       };
+      if (res.user) setCurrentUser(res.user);
       setCheckoutRide(null);
       setActiveBooking(fullBooking);
       setBanner(
@@ -443,6 +429,16 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setTab('wallet')}
+            className="flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-extrabold text-[#0F295C] hover:bg-blue-100 transition"
+            title="On the Goo Wallet"
+          >
+            <Wallet className="w-3.5 h-3.5 text-[#2563EB]" />
+            <span>₹{currentUser?.walletBalanceInr || 0}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTab('support')}
             className="hidden sm:flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-[#0F295C] hover:border-[#2563EB] transition"
             title="24x7 Customer Support Chat"
@@ -485,10 +481,11 @@ export default function App() {
       <div className="relative flex flex-1 flex-col lg:flex-row overflow-hidden">
         {/* Desktop Navy & White Left Navigation Rail */}
         <aside className="hidden lg:flex w-20 flex-col items-center justify-between border-r border-slate-200 bg-white py-5">
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5">
             {[
               { id: 'explore', label: 'Share', icon: Compass },
               { id: 'trips', label: 'Trips', icon: History },
+              { id: 'wallet', label: 'Wallet', icon: Wallet },
               { id: 'support', label: 'Support', icon: Headphones },
               { id: 'safety', label: 'Safety', icon: Shield },
             ].map((item) => {
@@ -513,13 +510,17 @@ export default function App() {
           </div>
 
           {currentUser && (
-            <div className="flex flex-col items-center gap-1 rounded-2xl bg-blue-50 px-2.5 py-2 text-center border border-blue-100">
+            <button
+              type="button"
+              onClick={() => setTab('wallet')}
+              className="flex flex-col items-center gap-1 rounded-2xl bg-blue-50 px-2.5 py-2 text-center border border-blue-100 hover:border-[#2563EB] transition"
+            >
               <Wallet className="w-4 h-4 text-[#2563EB]" />
-              <span className="text-[10px] font-medium text-slate-500">Saved</span>
+              <span className="text-[10px] font-medium text-slate-500">Wallet</span>
               <span className="text-xs font-extrabold text-[#0F295C]">
-                ₹{currentUser.totalSavedInr}
+                ₹{currentUser.walletBalanceInr || 0}
               </span>
-            </div>
+            </button>
           )}
         </aside>
 
@@ -632,6 +633,7 @@ export default function App() {
                     {shareMode === 'offer' ? (
                       <OfferRideForm
                         city={city}
+                        center={currentCityObj.center}
                         tripScope={tripScope}
                         locations={activeLocations}
                         pickup={pickup}
@@ -651,7 +653,7 @@ export default function App() {
                       />
                     ) : (
                       <>
-                        {/* Route Search Card */}
+                        {/* Route Search Card (Manual Typing + Suggestions) */}
                         <div className="relative rounded-2xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
                           <div className="flex items-center gap-2">
                             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[#0F295C]" />
@@ -660,11 +662,11 @@ export default function App() {
                               value={pickup}
                               locations={activeLocations}
                               tripScope={tripScope}
-                              prefix="From: "
+                              fallbackCenter={currentCityObj.center}
                               placeholder={
                                 tripScope === 'intercity'
-                                  ? 'Select Origin District / City'
-                                  : 'Select Pickup Hub'
+                                  ? 'From: Type origin district or city'
+                                  : 'From: Type pickup location'
                               }
                               onSelect={setPickup}
                             />
@@ -705,11 +707,11 @@ export default function App() {
                               value={drop}
                               locations={activeLocations}
                               tripScope={tripScope}
-                              prefix="To: "
+                              fallbackCenter={currentCityObj.center}
                               placeholder={
                                 tripScope === 'intercity'
-                                  ? 'Select Destination District / City'
-                                  : 'Select Destination Hub'
+                                  ? 'To: Type destination district or city'
+                                  : 'To: Type destination location'
                               }
                               onSelect={setDrop}
                             />
@@ -1000,7 +1002,16 @@ export default function App() {
               </div>
             )}
 
-            {/* TAB 3: 24x7 CUSTOMER SUPPORT CHAT */}
+            {/* TAB 3: ON THE GOO WALLET */}
+            {tab === 'wallet' && (
+              <WalletPanel
+                currentUser={currentUser}
+                onUserUpdated={setCurrentUser}
+                onRequireAuth={() => setAuthOpen(true)}
+              />
+            )}
+
+            {/* TAB 4: 24x7 CUSTOMER SUPPORT CHAT */}
             {tab === 'support' && (
               <SupportChatPanel
                 currentUser={currentUser}
@@ -1157,10 +1168,11 @@ export default function App() {
           </div>
 
           {/* Mobile Bottom Navigation */}
-          <nav className="lg:hidden absolute bottom-0 inset-x-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-2 py-1.5 backdrop-blur-md">
+          <nav className="lg:hidden absolute bottom-0 inset-x-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md">
             {[
               { id: 'explore', label: 'Share', icon: Compass },
               { id: 'trips', label: 'Trips', icon: History },
+              { id: 'wallet', label: 'Wallet', icon: Wallet },
               { id: 'support', label: 'Support', icon: Headphones },
               { id: 'safety', label: 'Safety', icon: Shield },
             ].map((item) => {
@@ -1171,7 +1183,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+                  className={`flex flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
                     active ? 'text-[#0F295C]' : 'text-slate-400'
                   }`}
                 >
@@ -1186,9 +1198,11 @@ export default function App() {
 
       <UpiPaymentModal
         ride={checkoutRide}
+        walletBalance={currentUser?.walletBalanceInr || 0}
         open={Boolean(checkoutRide)}
         busy={paying}
         onClose={() => setCheckoutRide(null)}
+        onOpenWalletTopup={() => setTab('wallet')}
         onConfirmPayment={handleConfirmUpiAndJoin}
       />
 

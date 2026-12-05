@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Wallet,
   X,
 } from 'lucide-react';
 
@@ -16,9 +17,17 @@ const UPI_APPS = [
   { id: 'BHIM', label: 'BHIM / Other UPI', short: 'BHIM', badge: 'All Banks' },
 ];
 
-export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPayment }) {
+export default function UpiPaymentModal({
+  ride,
+  walletBalance = 0,
+  open,
+  busy,
+  onClose,
+  onConfirmPayment,
+  onOpenWalletTopup,
+}) {
   const [selectedApp, setSelectedApp] = useState('GPay');
-  const [mode, setMode] = useState('app'); // 'app' | 'upi_id' | 'qr'
+  const [mode, setMode] = useState('app'); // 'app' | 'wallet' | 'upi_id' | 'qr'
   const [upiId, setUpiId] = useState('');
   const [error, setError] = useState('');
 
@@ -30,9 +39,15 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
 
   if (!open || !ride) return null;
 
+  const canAffordWallet = walletBalance >= ride.pricePerSeat;
+
   const handlePay = (e) => {
     e.preventDefault();
     setError('');
+    if (mode === 'wallet' && !canAffordWallet) {
+      setError(`Insufficient Wallet balance (₹${walletBalance}). Top up your Wallet or pay with UPI.`);
+      return;
+    }
     if (mode === 'upi_id') {
       if (!upiId.trim() || !upiId.includes('@')) {
         setError('Please enter a valid UPI ID (e.g. name@okaxis or 9845011223@ybl).');
@@ -40,8 +55,20 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
       }
     }
     onConfirmPayment({
-      paymentMethod: mode === 'upi_id' ? 'upi_id' : mode === 'qr' ? 'upi_qr' : 'upi_app',
-      paymentApp: mode === 'upi_id' ? `UPI (${upiId.trim()})` : selectedApp,
+      paymentMethod:
+        mode === 'wallet'
+          ? 'wallet'
+          : mode === 'upi_id'
+          ? 'upi_id'
+          : mode === 'qr'
+          ? 'upi_qr'
+          : 'upi_app',
+      paymentApp:
+        mode === 'wallet'
+          ? 'On the Goo Wallet'
+          : mode === 'upi_id'
+          ? `UPI (${upiId.trim()})`
+          : selectedApp,
       upiId: upiId.trim(),
     });
   };
@@ -63,7 +90,7 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
           </div>
           <div>
             <h2 className="text-base font-extrabold text-[#0F295C]">
-              Pay via UPI & Join Co-Rider
+              Pay via UPI / Wallet & Join
             </h2>
             <p className="text-[11px] text-slate-500">
               {ride.pickupName} → {ride.dropName} · {ride.host.name}
@@ -89,11 +116,12 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
         </div>
 
         {/* Payment Method Tabs */}
-        <div className="mt-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
+        <div className="mt-4 grid grid-cols-4 gap-1 rounded-2xl bg-slate-100 p-1">
           {[
             { id: 'app', label: 'UPI Apps' },
+            { id: 'wallet', label: 'Wallet' },
             { id: 'upi_id', label: 'UPI ID' },
-            { id: 'qr', label: 'Scan QR' },
+            { id: 'qr', label: 'QR' },
           ].map((t) => (
             <button
               key={t.id}
@@ -102,7 +130,7 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
                 setMode(t.id);
                 setError('');
               }}
-              className={`rounded-xl py-2 text-xs font-bold transition ${
+              className={`rounded-xl py-2 text-[11px] font-bold transition ${
                 mode === t.id
                   ? 'bg-[#0F295C] text-white shadow-xs'
                   : 'text-slate-600 hover:text-[#0F295C]'
@@ -160,6 +188,41 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
             </div>
           )}
 
+          {mode === 'wallet' && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-xs font-bold text-[#0F295C]">
+                  <Wallet className="w-4 h-4 text-[#2563EB]" />
+                  On the Goo Wallet Balance
+                </span>
+                <span className="text-base font-extrabold text-[#0F295C]">₹{walletBalance}</span>
+              </div>
+              {canAffordWallet ? (
+                <p className="text-[11px] text-emerald-700 font-semibold">
+                  ✓ Ready! ₹{ride.pricePerSeat} will be deducted from your wallet (remaining: ₹{walletBalance - ride.pricePerSeat}).
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-rose-600 font-medium">
+                    Need ₹{ride.pricePerSeat - walletBalance} more in your wallet to pay via Wallet.
+                  </p>
+                  {onOpenWalletTopup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenWalletTopup();
+                      }}
+                      className="rounded-xl border border-blue-200 bg-white px-3 py-1.5 text-xs font-bold text-[#0F295C] hover:border-[#2563EB]"
+                    >
+                      + Add Money to Wallet via UPI
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {mode === 'upi_id' && (
             <div>
               <label className="text-xs font-bold text-slate-700">
@@ -194,14 +257,22 @@ export default function UpiPaymentModal({ ride, open, busy, onClose, onConfirmPa
 
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || (mode === 'wallet' && !canAffordWallet)}
             className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#0F295C] py-3 text-sm font-extrabold text-white shadow-lg shadow-blue-900/20 hover:bg-[#1E3A8A] transition disabled:opacity-60"
           >
             <ShieldCheck className="w-4 h-4 text-sky-300" />
             <span>
               {busy
                 ? 'Confirming Payment & Matching...'
-                : `Pay ₹${ride.pricePerSeat} via ${mode === 'upi_id' ? 'UPI ID' : mode === 'qr' ? 'UPI QR' : selectedApp} & Join`}
+                : `Pay ₹${ride.pricePerSeat} via ${
+                    mode === 'wallet'
+                      ? 'Wallet'
+                      : mode === 'upi_id'
+                      ? 'UPI ID'
+                      : mode === 'qr'
+                      ? 'UPI QR'
+                      : selectedApp
+                  } & Join`}
             </span>
           </button>
         </form>

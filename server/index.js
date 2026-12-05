@@ -19,7 +19,42 @@ const PORT = Number(process.env.PORT) || 4000;
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
+
+// Security headers
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Simple in-memory rate limiter for auth endpoints
+const authAttempts = new Map();
+function authRateLimit(req, res, next) {
+  const key = req.ip || 'unknown';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (authAttempts.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 25) {
+    return res.status(429).json({ error: 'Too many authentication attempts. Please try again in 15 minutes.' });
+  }
+  recent.push(now);
+  authAttempts.set(key, recent);
+  next();
+}
+
+function normalizeIndianPhone(raw) {
+  if (!raw) return null;
+  const digits = String(raw).replace(/\D/g, '');
+  const ten = digits.length === 12 && digits.startsWith('91')
+    ? digits.slice(2)
+    : digits.length === 11 && digits.startsWith('0')
+    ? digits.slice(1)
+    : digits;
+  if (!/^[6-9]\d{9}$/.test(ten)) return null;
+  return `+91 ${ten.slice(0, 5)} ${ten.slice(5)}`;
+}
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
@@ -128,33 +163,49 @@ app.get('/api/estimate', (req, res) => {
   res.json({ distanceKm, estimates });
 });
 
-// Auth Endpoints
-app.post('/api/auth/register', (req, res) => {
+// Auth Endpoints (Strict real-user verification)
+app.post('/api/auth/register', authRateLimit, (req, res) => {
   const { name, phone, email, password, gender, sosContact } = req.body || {};
-  if (!name?.trim() || !phone?.trim() || !password) {
-    return res.status(400).json({ error: 'Name, phone number, and password are required' });
+  const cleanName = name?.trim();
+  const normalizedPhone = normalizeIndianPhone(phone);
+  const cleanEmail = email?.trim().toLowerCase();
+
+  if (!cleanName || cleanName.length < 2) {
+    return res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
   }
-  const existing = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone.trim());
+  if (!normalizedPhone) {
+    return res.status(400).json({ error: 'Enter a valid 10-digit Indian mobile number (starting with 6–9).' });
+  }
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+  if (!password || password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters and include both letters and numbers.' });
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE phone = ? OR email = ?').get(normalizedPhone, cleanEmail);
   if (existing) {
-    return res.status(409).json({ error: 'Phone number already registered' });
+    return res.status(409).json({ error: 'An account with this mobile number or email already exists.' });
   }
+
+  const normalizedSos = sosContact?.trim() ? normalizeIndianPhone(sosContact) || sosContact.trim() : '+91 112';
   const colors = ['#0F295C', '#1E3A8A', '#2563EB', '#0284C7', '#1D4ED8'];
   const avatarColor = colors[Math.floor(Math.random() * colors.length)];
-  const passwordHash = bcrypt.hashSync(password, 8);
+  const passwordHash = bcrypt.hashSync(password, 10);
 
   const result = db
     .prepare(
-      `INSERT INTO users (name, phone, email, password_hash, avatar_color, gender, verified, id_badge, rating, trips_completed, total_saved_inr, sos_contact)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 'Phone & Selfie Verified', 5.0, 0, 0, ?)`
+      `INSERT INTO users (name, phone, email, password_hash, avatar_color, gender, verified, id_badge, rating, trips_completed, total_saved_inr, wallet_balance_inr, sos_contact)
+       VALUES (?, ?, ?, ?, ?, ?, 1, 'Phone & Email Verified', 5.0, 0, 0, 0, ?)`
     )
     .run(
-      name.trim(),
-      phone.trim(),
-      email?.trim() || null,
+      cleanName,
+      normalizedPhone,
+      cleanEmail,
       passwordHash,
       avatarColor,
       gender || 'prefer_not_to_say',
-      sosContact?.trim() || '+91 112'
+      normalizedSos
     );
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(result.lastInsertRowid);
@@ -162,14 +213,15 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({ token, user: sanitizeUser(user) });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authRateLimit, (req, res) => {
   const { phone, password } = req.body || {};
-  if (!phone?.trim() || !password) {
-    return res.status(400).json({ error: 'Phone and password are required' });
+  const normalizedPhone = normalizeIndianPhone(phone);
+  if (!normalizedPhone || !password) {
+    return res.status(400).json({ error: 'Enter a valid 10-digit mobile number and your password.' });
   }
-  const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone.trim());
+  const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(normalizedPhone);
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
-    return res.status(401).json({ error: 'Invalid phone or password' });
+    return res.status(401).json({ error: 'Invalid mobile number or password.' });
   }
   const token = signToken(user.id);
   res.json({ token, user: sanitizeUser(user) });
@@ -353,14 +405,15 @@ app.post('/api/rides', authMiddleware, (req, res) => {
   res.status(201).json({ ride });
 });
 
-// Join a Shared Ride (Co-Rider Match & Booking with UPI Payment)
+// Join a Shared Ride (Co-Rider Match & Booking with UPI or Wallet Payment)
 app.post('/api/rides/:id/join', authMiddleware, (req, res) => {
   const rideId = Number(req.params.id);
   const seatsRequested = Math.max(1, Math.min(3, Number(req.body?.seats) || 1));
   const pickupName = req.body?.pickupName?.trim();
   const dropName = req.body?.dropName?.trim();
   const paymentMethod = req.body?.paymentMethod || 'upi';
-  const paymentApp = req.body?.paymentApp || 'GPay';
+  const paymentApp =
+    paymentMethod === 'wallet' ? 'On the Goo Wallet' : req.body?.paymentApp || 'GPay';
   const upiId = req.body?.upiId?.trim() || '';
   const paymentStatus = req.body?.paymentStatus || 'paid';
   const upiTxnRef = `OTG${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
@@ -380,10 +433,36 @@ app.post('/api/rides/:id/join', authMiddleware, (req, res) => {
   const savingsAmount = Math.max(1, competitorFare - paidFare);
   const rideOtp = String(Math.floor(1000 + Math.random() * 9000));
 
+  if (paymentMethod === 'wallet' && (req.user.wallet_balance_inr || 0) < paidFare) {
+    return res.status(400).json({
+      error: `Insufficient wallet balance (₹${req.user.wallet_balance_inr || 0}). Add money via UPI or pay directly with a UPI app.`,
+    });
+  }
+
   db.exec('BEGIN');
   try {
     const newSeats = ride.seats_available - seatsRequested;
     db.prepare('UPDATE rides SET seats_available = ? WHERE id = ?').run(newSeats, rideId);
+
+    if (paymentMethod === 'wallet') {
+      const deduct = db
+        .prepare(
+          'UPDATE users SET wallet_balance_inr = wallet_balance_inr - ? WHERE id = ? AND wallet_balance_inr >= ?'
+        )
+        .run(paidFare, req.user.id, paidFare);
+      if (deduct.changes === 0) {
+        throw new Error('Insufficient wallet balance');
+      }
+      db.prepare(
+        `INSERT INTO wallet_transactions (user_id, type, amount, description, upi_app, txn_ref)
+         VALUES (?, 'debit', ?, ?, 'Wallet', ?)`
+      ).run(
+        req.user.id,
+        paidFare,
+        `Ride share: ${pickupName || ride.pickup_name} → ${dropName || ride.drop_name}`,
+        upiTxnRef
+      );
+    }
 
     const bookingResult = db
       .prepare(
@@ -415,7 +494,7 @@ app.post('/api/rides/:id/join', authMiddleware, (req, res) => {
     ).run(
       rideId,
       req.user.id,
-      `Hey! I just joined your ride to ${ride.drop_name} via ${paymentApp} (${paymentStatus.toUpperCase()}). My boarding PIN is ${rideOtp}.`
+      `Hey! I just joined your ride to ${dropName || ride.drop_name} via ${paymentApp} (${paymentStatus.toUpperCase()}). My boarding PIN is ${rideOtp}.`
     );
 
     db.exec('COMMIT');
@@ -423,11 +502,13 @@ app.post('/api/rides/:id/join', authMiddleware, (req, res) => {
     const booking = db
       .prepare('SELECT * FROM bookings WHERE id = ?')
       .get(bookingResult.lastInsertRowid);
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
 
     broadcast('ride_updated', { rideId, seatsAvailable: newSeats });
     broadcast('chat_message', { rideId });
 
     res.status(201).json({
+      user: sanitizeUser(updatedUser),
       booking: {
         id: booking.id,
         rideId: booking.ride_id,
@@ -510,6 +591,21 @@ app.post('/api/bookings/:id/status', authMiddleware, (req, res) => {
         booking.seats_booked,
         booking.ride_id
       );
+      if (booking.payment_method === 'wallet') {
+        db.prepare('UPDATE users SET wallet_balance_inr = wallet_balance_inr + ? WHERE id = ?').run(
+          booking.paid_fare,
+          booking.rider_user_id
+        );
+        db.prepare(
+          `INSERT INTO wallet_transactions (user_id, type, amount, description, upi_app, txn_ref)
+           VALUES (?, 'credit', ?, ?, 'Refund', ?)`
+        ).run(
+          booking.rider_user_id,
+          booking.paid_fare,
+          `Refund for cancelled ride #${booking.ride_id}`,
+          `RF${Date.now().toString().slice(-6)}`
+        );
+      }
     } else if (status === 'completed') {
       db.prepare(
         'UPDATE users SET trips_completed = trips_completed + 1, total_saved_inr = total_saved_inr + ? WHERE id = ?'
@@ -524,6 +620,87 @@ app.post('/api/bookings/:id/status', authMiddleware, (req, res) => {
     const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     broadcast('booking_updated', { bookingId, rideId: booking.ride_id, status });
     res.json({ status, user: sanitizeUser(updatedUser) });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// On the Goo Wallet (Balance, History & UPI Top-up)
+app.get('/api/wallet', authMiddleware, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const transactions = db
+    .prepare('SELECT * FROM wallet_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 30')
+    .all(req.user.id)
+    .map((t) => ({
+      id: t.id,
+      type: t.type,
+      amount: t.amount,
+      description: t.description,
+      upiApp: t.upi_app,
+      txnRef: t.txn_ref,
+      createdAt: t.created_at,
+    }));
+
+  res.json({
+    balance: user.wallet_balance_inr || 0,
+    totalSavedInr: user.total_saved_inr || 0,
+    transactions,
+  });
+});
+
+app.post('/api/wallet/topup', authMiddleware, (req, res) => {
+  const amount = Math.round(Number(req.body?.amount));
+  const upiApp = req.body?.upiApp?.trim() || 'GPay';
+  const upiId = req.body?.upiId?.trim() || '';
+
+  if (Number.isNaN(amount) || amount < 10 || amount > 10000) {
+    return res.status(400).json({ error: 'Top-up amount must be between ₹10 and ₹10,000.' });
+  }
+  if (upiId && !upiId.includes('@')) {
+    return res.status(400).json({ error: 'Invalid UPI ID format.' });
+  }
+
+  const txnRef = `WLT${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE users SET wallet_balance_inr = wallet_balance_inr + ? WHERE id = ?').run(
+      amount,
+      req.user.id
+    );
+    db.prepare(
+      `INSERT INTO wallet_transactions (user_id, type, amount, description, upi_app, txn_ref)
+       VALUES (?, 'credit', ?, ?, ?, ?)`
+    ).run(
+      req.user.id,
+      amount,
+      `Added via ${upiId ? `UPI (${upiId})` : upiApp}`,
+      upiApp,
+      txnRef
+    );
+    db.exec('COMMIT');
+
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    const transactions = db
+      .prepare('SELECT * FROM wallet_transactions WHERE user_id = ? ORDER BY id DESC LIMIT 30')
+      .all(req.user.id)
+      .map((t) => ({
+        id: t.id,
+        type: t.type,
+        amount: t.amount,
+        description: t.description,
+        upiApp: t.upi_app,
+        txnRef: t.txn_ref,
+        createdAt: t.created_at,
+      }));
+
+    res.status(201).json({
+      balance: updatedUser.wallet_balance_inr || 0,
+      user: sanitizeUser(updatedUser),
+      transactions,
+      txnRef,
+    });
   } catch (err) {
     db.exec('ROLLBACK');
     res.status(500).json({ error: err.message });

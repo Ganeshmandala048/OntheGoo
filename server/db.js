@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import bcrypt from 'bcryptjs';
@@ -29,6 +30,7 @@ db.exec(`
     rating REAL DEFAULT 4.9,
     trips_completed INTEGER DEFAULT 0,
     total_saved_inr INTEGER DEFAULT 0,
+    wallet_balance_inr INTEGER DEFAULT 0,
     sos_contact TEXT DEFAULT '+91 98765 00000',
     bio TEXT DEFAULT 'Daily Telangana commuter who loves saving & sharing rides.',
     created_at TEXT DEFAULT (datetime('now'))
@@ -102,9 +104,26 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id)
   );
+
+  CREATE TABLE IF NOT EXISTS wallet_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    upi_app TEXT DEFAULT '',
+    txn_ref TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+  );
 `);
 
 // Safe migrations for existing SQLite databases
+const userCols = db.prepare('PRAGMA table_info(users)').all();
+if (!userCols.some((c) => c.name === 'wallet_balance_inr')) {
+  db.exec('ALTER TABLE users ADD COLUMN wallet_balance_inr INTEGER DEFAULT 0');
+}
+
 const rideCols = db.prepare('PRAGMA table_info(rides)').all();
 if (!rideCols.some((c) => c.name === 'trip_scope')) {
   db.exec("ALTER TABLE rides ADD COLUMN trip_scope TEXT DEFAULT 'local'");
@@ -126,24 +145,36 @@ for (const [col, def] of [
 export function seedDatabase() {
   const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get();
   if (existingUsers.cnt === 0) {
-    const hash = bcrypt.hashSync('demo1234', 8);
+    // Non-loginable random secret hashes for community ride hosts; users must register real accounts
+    const lockedHash = bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 10);
 
     const insertUser = db.prepare(`
-      INSERT INTO users (name, phone, email, password_hash, avatar_color, gender, verified, id_badge, rating, trips_completed, total_saved_inr, sos_contact, bio)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (name, phone, email, password_hash, avatar_color, gender, verified, id_badge, rating, trips_completed, total_saved_inr, wallet_balance_inr, sos_contact, bio)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     `);
 
-    const demoUsers = [
-      ['Ganesh Kumar', '+91 98450 11223', 'ganesh@onthegoo.app', hash, '#0F295C', 'male', 1, 'Aadhaar & Gov ID Verified', 4.95, 28, 1840, '+91 98450 99001', 'Hyderabad commuter. Happy to split rides & save 15%+ every day.'],
-      ['Aarav Rao', '+91 99001 44556', 'aarav@onthegoo.app', hash, '#1E3A8A', 'male', 1, 'DL & Corporate ID Verified', 4.92, 64, 4210, '+91 99001 00001', 'Commuting Secunderabad to Hitech City daily at 9 AM.'],
-      ['Priya Reddy', '+91 97412 33445', 'priya@onthegoo.app', hash, '#2563EB', 'female', 1, 'Aadhaar & Selfie Verified', 4.98, 51, 3690, '+91 97412 00002', 'Software architect. Prefer peaceful rides & punctual co-riders.'],
-      ['Rohan Goud', '+91 98802 77889', 'rohan@onthegoo.app', hash, '#0284C7', 'male', 1, 'DL & Helmet Verified', 4.86, 39, 2150, '+91 98802 00003', 'Rider with extra ISI helmet for bike poolers!'],
-      ['Sneha Reddy', '+91 96115 22334', 'sneha@onthegoo.app', hash, '#1D4ED8', 'female', 1, 'Corporate & Aadhaar Verified', 4.94, 43, 2980, '+91 96115 00004', 'Sharing cab & car rides across Telangana corridors.'],
-      ['Vikram Varma', '+91 98204 55667', 'vikram@onthegoo.app', hash, '#0F295C', 'male', 1, 'DL & RC Verified', 4.89, 77, 5120, '+91 98204 00005', 'Heading toward RGIA Airport & Warangal regularly.'],
+    const hostProfiles = [
+      ['Ganesh Kumar', '+91 98450 11223', 'ganesh@onthegoo.app', lockedHash, '#0F295C', 'male', 1, 'Aadhaar & Gov ID Verified', 4.95, 28, 1840, '+91 98450 99001', 'Hyderabad commuter. Happy to split rides & save 15%+ every day.'],
+      ['Aarav Rao', '+91 99001 44556', 'aarav@onthegoo.app', lockedHash, '#1E3A8A', 'male', 1, 'DL & Corporate ID Verified', 4.92, 64, 4210, '+91 99001 00001', 'Commuting Secunderabad to Hitech City daily at 9 AM.'],
+      ['Priya Reddy', '+91 97412 33445', 'priya@onthegoo.app', lockedHash, '#2563EB', 'female', 1, 'Aadhaar & Selfie Verified', 4.98, 51, 3690, '+91 97412 00002', 'Software architect. Prefer peaceful rides & punctual co-riders.'],
+      ['Rohan Goud', '+91 98802 77889', 'rohan@onthegoo.app', lockedHash, '#0284C7', 'male', 1, 'DL & Helmet Verified', 4.86, 39, 2150, '+91 98802 00003', 'Rider with extra ISI helmet for bike poolers!'],
+      ['Sneha Reddy', '+91 96115 22334', 'sneha@onthegoo.app', lockedHash, '#1D4ED8', 'female', 1, 'Corporate & Aadhaar Verified', 4.94, 43, 2980, '+91 96115 00004', 'Sharing cab & car rides across Telangana corridors.'],
+      ['Vikram Varma', '+91 98204 55667', 'vikram@onthegoo.app', lockedHash, '#0F295C', 'male', 1, 'DL & RC Verified', 4.89, 77, 5120, '+91 98204 00005', 'Heading toward RGIA Airport & Warangal regularly.'],
     ];
 
-    for (const u of demoUsers) {
+    for (const u of hostProfiles) {
       insertUser.run(...u);
+    }
+  } else {
+    // Lock any old seeded demo accounts so demo1234 can never be used to sign in
+    const seededRows = db
+      .prepare("SELECT id, password_hash FROM users WHERE email LIKE '%@onthego.app' OR email LIKE '%@onthegoo.app'")
+      .all();
+    const updateStmt = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+    for (const row of seededRows) {
+      if (bcrypt.compareSync('demo1234', row.password_hash)) {
+        updateStmt.run(bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 10), row.id);
+      }
     }
   }
 
@@ -186,7 +217,14 @@ export function seedDatabase() {
     .prepare("SELECT COUNT(*) AS cnt FROM rides WHERE trip_scope = 'local'")
     .get();
 
-  if (localTelanganaCnt.cnt === 0) {
+  if (localTelanganaCnt.cnt < 8) {
+    if (localTelanganaCnt.cnt > 0) {
+      db.exec(`
+        DELETE FROM messages WHERE ride_id IN (SELECT id FROM rides WHERE trip_scope = 'local');
+        DELETE FROM bookings WHERE ride_id IN (SELECT id FROM rides WHERE trip_scope = 'local');
+        DELETE FROM rides WHERE trip_scope = 'local';
+      `);
+    }
     const insertLocal = db.prepare(`
       INSERT INTO rides (
         host_user_id, city, trip_scope, vehicle_type, vehicle_model, vehicle_plate,

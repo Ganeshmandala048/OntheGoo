@@ -5,10 +5,11 @@ client/node_modules/
 # Build output
 client/dist/
 
-# Runtime SQLite database files
+# Runtime SQLite database & secret files
 server/data/*.sqlite
 server/data/*.sqlite-shm
 server/data/*.sqlite-wal
+server/data/.jwt_secret
 
 # Environment & logs
 .env

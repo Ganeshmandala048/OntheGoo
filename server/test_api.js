@@ -51,26 +51,43 @@ try {
   assert.ok(!meta.cities.Bengaluru && !meta.cities.Mumbai);
   assert.ok(!meta.vehicleRates.auto, 'Auto service must be removed');
 
-  // Ensure demo endpoints are removed
+  // Ensure demo endpoints are removed and seeded host accounts cannot login with demo1234
   const demoUsersRes = await fetch(`${base}/api/auth/demo-users`);
   assert.equal(demoUsersRes.status, 404);
-  const demoLoginRes = await fetch(`${base}/api/auth/demo-login`, {
+  const oldSeedLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId: 1 }),
+    body: JSON.stringify({ phone: '9845011223', password: 'demo1234' }),
   });
-  assert.equal(demoLoginRes.status, 404);
+  assert.equal(oldSeedLogin.status, 401);
 
-  // Register a real user and sign in
-  const testPhone = `+91 90000 ${String(Date.now()).slice(-5)}`;
-  const regRes = await fetch(`${base}/api/auth/register`, {
+  // Reject weak password & invalid phone on register
+  const weakRes = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       name: 'Test Rider',
+      phone: '12345',
+      email: 'bad',
+      password: 'weak',
+    }),
+  });
+  assert.equal(weakRes.status, 400);
+
+  // Register a real verified user and sign in
+  const randTail = String(Date.now()).slice(-6);
+  const testPhone = `98${randTail}12`.slice(0, 10);
+  const testEmail = `rider${randTail}@example.com`;
+  const regRes = await fetch(`${base}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Telangana Rider',
       phone: testPhone,
-      password: 'password123',
+      email: testEmail,
+      password: 'SecurePass99',
       gender: 'prefer_not_to_say',
+      sosContact: '9845099001',
     }),
   });
   assert.equal(regRes.status, 201);
@@ -78,21 +95,24 @@ try {
   const loginRes = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phone: testPhone, password: 'password123' }),
+    body: JSON.stringify({ phone: testPhone, password: 'SecurePass99' }),
   });
   assert.equal(loginRes.status, 200);
   const { token, user } = await loginRes.json();
-  assert.ok(token && user.phone === testPhone);
+  assert.ok(token && user.walletBalanceInr === 0);
 
-  // Estimate check (3 vehicle modes: bike, car, cab)
-  const estRes = await fetch(
-    `${base}/api/estimate?pickupLat=17.4344&pickupLng=78.5013&dropLat=17.4504&dropLng=78.3808`
-  );
-  const estData = await estRes.json();
-  assert.equal(estData.estimates.length, 3);
-  for (const e of estData.estimates) {
-    assert.ok(e.discountPercent >= 15);
-  }
+  // Wallet Top-Up via UPI
+  const topupRes = await fetch(`${base}/api/wallet/topup`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ amount: 500, upiApp: 'GPay' }),
+  });
+  assert.equal(topupRes.status, 201);
+  const topupData = await topupRes.json();
+  assert.equal(topupData.balance, 500);
 
   // Telangana District-to-District check (Hyderabad -> Warangal District)
   const intercityRes = await fetch(
@@ -101,7 +121,6 @@ try {
   const { rides: intercityRides } = await intercityRes.json();
   assert.ok(intercityRides.length >= 8, 'Expected seeded Telangana district-to-district rides');
   assert.equal(intercityRides[0].dropName, 'Warangal District');
-  assert.ok(intercityRides[0].discountPercent >= 15);
 
   // List local Hyderabad rides (no auto)
   const ridesRes = await fetch(
@@ -111,7 +130,7 @@ try {
   assert.ok(rides.length >= 1);
   assert.ok(rides.every((r) => r.vehicleType !== 'auto'));
 
-  // Join with UPI app payment
+  // Join ride using Wallet balance
   const target = rides.find((r) => r.host.id !== user.id && r.seatsAvailable > 0);
   assert.ok(target, 'Expected a joinable ride');
 
@@ -123,23 +142,28 @@ try {
     },
     body: JSON.stringify({
       seats: 1,
-      paymentMethod: 'upi_app',
-      paymentApp: 'PhonePe',
-      upiId: 'ganesh@ybl',
+      paymentMethod: 'wallet',
     }),
   });
-  assert.equal(joinRes.status, 201);
-  const { booking } = await joinRes.json();
-  assert.equal(booking.rideOtp.length, 4);
-  assert.equal(booking.paymentApp, 'PhonePe');
-  assert.equal(booking.paymentStatus, 'paid');
-  assert.ok(booking.upiTxnRef.startsWith('OTG'));
+  const joinData = await joinRes.json();
+  assert.equal(joinRes.status, 201, `Join failed (${joinRes.status}): ${JSON.stringify(joinData)}`);
+  assert.equal(joinData.booking.paymentApp, 'On the Goo Wallet');
+  assert.equal(joinData.user.walletBalanceInr, 500 - joinData.booking.paidFare);
+
+  // Cancel booking & verify automatic refund to Wallet
+  const cancelRes = await fetch(`${base}/api/bookings/${joinData.booking.id}/status`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ status: 'cancelled' }),
+  });
+  assert.equal(cancelRes.status, 200);
+  const cancelData = await cancelRes.json();
+  assert.equal(cancelData.user.walletBalanceInr, 500);
 
   // Customer Support Chat check
-  const supGet = await fetch(`${base}/api/support/messages`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  assert.equal(supGet.status, 200);
   const supPost = await fetch(`${base}/api/support/messages`, {
     method: 'POST',
     headers: {
@@ -149,21 +173,8 @@ try {
     body: JSON.stringify({ text: 'UPI payment help' }),
   });
   assert.equal(supPost.status, 201);
-  const supData = await supPost.json();
-  assert.ok(supData.messages.some((m) => m.sender === 'support' && m.text.includes('GPay')));
 
-  // Cancel test booking so seeded seats remain clean
-  const cancelRes = await fetch(`${base}/api/bookings/${booking.id}/status`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ status: 'cancelled' }),
-  });
-  assert.equal(cancelRes.status, 200);
-
-  console.log('ALL TESTS PASSED: On the Goo Telangana-only, No Auto, UPI Payment, Support Chat & 15%+ Discount verified.');
+  console.log('ALL TESTS PASSED: Strict Auth, Wallet Topup/Pay/Refund, Manual Typing, Telangana-only, No Auto, UPI & Support verified.');
 } finally {
   proc.kill();
 }

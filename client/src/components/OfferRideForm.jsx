@@ -11,6 +11,7 @@ const VEHICLES = [
 
 export default function OfferRideForm({
   city,
+  center,
   tripScope,
   locations,
   pickup,
@@ -130,7 +131,12 @@ export default function OfferRideForm({
             value={pickup}
             locations={locations}
             tripScope={tripScope}
-            placeholder={tripScope === 'intercity' ? 'Select Origin City / District' : 'Select Pickup Hub'}
+            fallbackCenter={center}
+            placeholder={
+              tripScope === 'intercity'
+                ? 'From: Type origin district or city'
+                : 'From: Type your pickup area'
+            }
             onSelect={onSetPickup}
           />
           <button
@@ -152,7 +158,12 @@ export default function OfferRideForm({
             value={drop}
             locations={locations}
             tripScope={tripScope}
-            placeholder={tripScope === 'intercity' ? 'Select Destination City / District' : 'Select Destination Hub'}
+            fallbackCenter={center}
+            placeholder={
+              tripScope === 'intercity'
+                ? 'To: Type destination district or city'
+                : 'To: Type your destination'
+            }
             onSelect={onSetDrop}
           />
           <button

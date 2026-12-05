@@ -1,10 +1,28 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import { db } from './db.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'onthego-dev-secret-change-in-prod';
+function resolveJwtSecret() {
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 16) {
+    return process.env.JWT_SECRET;
+  }
+  const secretFile = path.resolve(process.cwd(), 'server', 'data', '.jwt_secret');
+  const dir = path.dirname(secretFile);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  if (fs.existsSync(secretFile)) {
+    return fs.readFileSync(secretFile, 'utf8').trim();
+  }
+  const generated = crypto.randomBytes(48).toString('hex');
+  fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+  return generated;
+}
+
+const JWT_SECRET = resolveJwtSecret();
 
 export function signToken(userId) {
-  return jwt.sign({ userId }, JWT_SECRET, { expiresIn: '30d' });
+  return jwt.sign({ userId }, JWT_SECRET, { expiresIn: '7d' });
 }
 
 export function sanitizeUser(row) {
@@ -21,6 +39,7 @@ export function sanitizeUser(row) {
     rating: Number(row.rating),
     tripsCompleted: row.trips_completed,
     totalSavedInr: row.total_saved_inr,
+    walletBalanceInr: row.wallet_balance_inr || 0,
     sosContact: row.sos_contact,
     bio: row.bio,
   };
