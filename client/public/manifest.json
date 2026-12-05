@@ -1,0 +1,19 @@
+{
+  "name": "On the Goo — Telangana Co-Rider Sharing",
+  "short_name": "On the Goo",
+  "description": "Share Bike, Car & Cab rides across Telangana districts. Always 15% cheaper than Ola, Uber & Rapido.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F4F7FB",
+  "theme_color": "#0F295C",
+  "categories": ["travel", "navigation", "social"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

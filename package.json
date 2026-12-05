@@ -1,0 +1,22 @@
+{
+  "name": "on-the-go",
+  "version": "1.0.0",
+  "description": "On the Goo - Telangana Co-Rider Ride Sharing Web & Mobile PWA (15% cheaper than Ola, Uber & Rapido)",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c green,cyan \"node server/index.js\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix client run build",
+    "start": "node server/index.js",
+    "test": "node server/test_api.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
