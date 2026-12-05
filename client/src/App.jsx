@@ -120,17 +120,12 @@ export default function App() {
     if (token) {
       apiRequest('/api/auth/me')
         .then((res) => setCurrentUser(res.user))
-        .catch(() => setToken(null));
+        .catch(() => {
+          setToken(null);
+          setAuthOpen(true);
+        });
     } else {
-      apiRequest('/api/auth/demo-login', {
-        method: 'POST',
-        body: JSON.stringify({ userId: 1 }),
-      })
-        .then((res) => {
-          setToken(res.token);
-          setCurrentUser(res.user);
-        })
-        .catch(() => {});
+      setAuthOpen(true);
     }
   }, []);
 
@@ -1016,10 +1011,12 @@ export default function App() {
                         onClick={() => {
                           setToken(null);
                           setCurrentUser(null);
+                          setActiveBooking(null);
+                          setMyTrips({ joined: [], hosted: [] });
                           setAuthOpen(true);
                         }}
                         className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:text-rose-600"
-                        title="Switch or sign out"
+                        title="Sign out"
                       >
                         <LogOut className="w-4 h-4" />
                       </button>

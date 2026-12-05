@@ -129,22 +129,6 @@ app.get('/api/estimate', (req, res) => {
 });
 
 // Auth Endpoints
-app.get('/api/auth/demo-users', (_req, res) => {
-  const users = db
-    .prepare('SELECT * FROM users ORDER BY id ASC LIMIT 4')
-    .all()
-    .map(sanitizeUser);
-  res.json({ users });
-});
-
-app.post('/api/auth/demo-login', (req, res) => {
-  const userId = Number(req.body?.userId) || 1;
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  if (!user) return res.status(404).json({ error: 'Demo user not found' });
-  const token = signToken(user.id);
-  res.json({ token, user: sanitizeUser(user) });
-});
-
 app.post('/api/auth/register', (req, res) => {
   const { name, phone, email, password, gender, sosContact } = req.body || {};
   if (!name?.trim() || !phone?.trim() || !password) {
@@ -154,7 +138,7 @@ app.post('/api/auth/register', (req, res) => {
   if (existing) {
     return res.status(409).json({ error: 'Phone number already registered' });
   }
-  const colors = ['#00E59B', '#38BDF8', '#F472B6', '#FBBF24', '#A78BFA'];
+  const colors = ['#0F295C', '#1E3A8A', '#2563EB', '#0284C7', '#1D4ED8'];
   const avatarColor = colors[Math.floor(Math.random() * colors.length)];
   const passwordHash = bcrypt.hashSync(password, 8);
 

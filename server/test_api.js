@@ -51,15 +51,38 @@ try {
   assert.ok(!meta.cities.Bengaluru && !meta.cities.Mumbai);
   assert.ok(!meta.vehicleRates.auto, 'Auto service must be removed');
 
-  // Demo login as User 1
-  const loginRes = await fetch(`${base}/api/auth/demo-login`, {
+  // Ensure demo endpoints are removed
+  const demoUsersRes = await fetch(`${base}/api/auth/demo-users`);
+  assert.equal(demoUsersRes.status, 404);
+  const demoLoginRes = await fetch(`${base}/api/auth/demo-login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ userId: 1 }),
   });
+  assert.equal(demoLoginRes.status, 404);
+
+  // Register a real user and sign in
+  const testPhone = `+91 90000 ${String(Date.now()).slice(-5)}`;
+  const regRes = await fetch(`${base}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Test Rider',
+      phone: testPhone,
+      password: 'password123',
+      gender: 'prefer_not_to_say',
+    }),
+  });
+  assert.equal(regRes.status, 201);
+
+  const loginRes = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: testPhone, password: 'password123' }),
+  });
   assert.equal(loginRes.status, 200);
   const { token, user } = await loginRes.json();
-  assert.ok(token && user.id === 1);
+  assert.ok(token && user.phone === testPhone);
 
   // Estimate check (3 vehicle modes: bike, car, cab)
   const estRes = await fetch(
